@@ -59,5 +59,8 @@
     "@codemirror/language": "^6.13.1",
     "@lezer/highlight": "^1.2.5",
     "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.79.0"
   }
 }
