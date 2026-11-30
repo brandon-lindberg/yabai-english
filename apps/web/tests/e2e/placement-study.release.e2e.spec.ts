@@ -8,7 +8,7 @@ import type { JapaneseAttemptView } from "../../src/lib/japanese-placement/publi
 import type { JapaneseStudyQueue } from "../../src/lib/study/japanese-public";
 import { fixtureCommand, readMirrorFixtures, releaseStudent, signInMirrorUser } from "./helpers/mirror-fixtures";
 import { chooseEnglishAnswer, chooseJapaneseAnswer } from "./helpers/placement-answers";
-import { chooseInterfaceLocale, setHeaderTheme } from "./helpers/header-preferences";
+import { chooseInterfaceLocale, openLearningSubjectSwitch, setHeaderTheme } from "./helpers/header-preferences";
 import { captureRelease } from "./helpers/release-verification";
 import { stripHtmlTags } from "../../src/lib/placement-question-display";
 import { captureStudyQueue } from "./helpers/study-queue";
@@ -347,7 +347,7 @@ test("study progress persists independently through deliberate subject and inter
   expect(mastered).toEqual({ x: average.x, y: weak.y });
   await captureRelease(page, "flashcard-analytics-390");
   await page.setViewportSize(desktop);
-  await page.getByRole("link", { name: en.learningJourney.japanese.switch, exact: true }).click();
+  await openLearningSubjectSwitch(page, en.learningJourney.japanese.switch);
   expect((await (await page.request.get("/api/auth/session")).json()).user.learningLanguage).toBe("ENGLISH");
   await page.getByRole("button", { name: en.learningJourney.japanese.browse, exact: true }).click();
   await expect(page).toHaveURL(/\/en\/book$/);
@@ -448,7 +448,7 @@ test("study progress persists independently through deliberate subject and inter
   expect((await page.request.post("/api/study/review", { data: { cardId: question.unitId, chosenAnswer: "forged" } })).status()).toBe(403);
   await page.reload();
   expect(fixtureCommand("release-learning-state").states).toEqual(after.states);
-  await page.getByRole("link", { name: ja.learningJourney.english.switch, exact: true }).click();
+  await openLearningSubjectSwitch(page, ja.learningJourney.english.switch);
   expect((await (await page.request.get("/api/auth/session")).json()).user.learningLanguage).toBe("JAPANESE");
   await page.getByRole("button", { name: ja.learningJourney.english.browse, exact: true }).click();
   await expect(page).toHaveURL(/\/book$/);

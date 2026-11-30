@@ -27,6 +27,10 @@ export async function clickHeaderNotifications(page: Page, name: string) {
   await withAchievementPopupDismissal(page, () => page.getByRole("button", { name: new RegExp(`^${name}`) }).click());
 }
 
+export async function openLearningSubjectSwitch(page: Page, name: string) {
+  await withAchievementPopupDismissal(page, () => page.getByRole("link", { name, exact: true }).click());
+}
+
 export async function openHeaderMenu(page: Page, labels: Labels) {
   const trigger = headerTrigger(page, labels);
   const locale = page.getByRole("button", { name: labels.locale, exact: true });
