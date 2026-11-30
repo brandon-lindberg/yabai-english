@@ -5,6 +5,7 @@ node_modules
 .next
 dist
 .npm-cache
+/.audio-cache/
 .yarn-cache
 *.log
 .DS_Store
