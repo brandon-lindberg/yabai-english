@@ -1,10 +1,9 @@
 import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { saveAchievements } from "./award-store";
-import type { AchievementNotice } from "./study-award-public";
+import { grantAndPublishAchievements } from "./award-store";
 import { teachingClassAwardLimit, teachingCollection } from "./teaching-catalogue";
 
-export async function getTeacherGallery(db: PrismaClient, userId: string, now = new Date(), onGrant?: (awards: AchievementNotice[]) => void) {
+export async function getTeacherGallery(db: PrismaClient, userId: string, now = new Date()) {
   const readAwards = () => db.teachingAchievementAward.findMany({
     where: { userId },
     select: { achievementId: true, awardedAt: true },
@@ -101,8 +100,7 @@ export async function getTeacherGallery(db: PrismaClient, userId: string, now = 
   });
   const missing = cards.filter(card => card.qualified && !awards.has(card.id));
   if (missing.length) {
-    const granted = await saveAchievements(db, userId, "TEACHING", missing.map(card => card.id));
-    onGrant?.(granted);
+    await grantAndPublishAchievements(db, userId, "TEACHING", missing.map(card => card.id));
     for (const award of await readAwards()) awards.set(award.achievementId, award.awardedAt);
   }
   return cards.flatMap(card => {

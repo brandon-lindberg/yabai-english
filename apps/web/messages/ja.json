@@ -1784,8 +1784,7 @@
     "notation": "点（.）は漢字の読みと送り仮名の区切り、ハイフン（-）は接頭語・接尾語を表します。名乗りは別に表示しています。"
   },
   "study": {
-    "achievementUnlocked": "{count, plural, =1 {実績を獲得しました} other {実績を # 件獲得しました}}",
-    "viewAwardCollection": "アートギャラリーを見る",
+    "achievementUnlocked": "実績を獲得しました",
     "dismissAchievement": "実績通知を閉じる",
     "preparingCards": "カードを準備しています…",
     "title": "フラッシュカード",

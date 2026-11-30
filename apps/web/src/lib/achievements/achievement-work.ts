@@ -3,8 +3,7 @@ import type { AchievementScope, PrismaClient } from "@/generated/prisma/client";
 import { achievementCollection, calendarAchievementIds } from "./gallery";
 import { getTeacherGallery } from "./teacher-gallery";
 import { readLearnerCalendar } from "./learner-calendar";
-import { awardNotice, saveAchievements } from "./award-store";
-import { publishAchievementAwards } from "@/lib/realtime-bus";
+import { awardNotice, grantAndPublishAchievements } from "./award-store";
 
 type Work = { userId: string; scope: AchievementScope; source: string; leaseUntil: Date };
 const batchSize = 12;
@@ -36,7 +35,7 @@ async function drain(db: PrismaClient, now: Date) {
     const [{ userId, scope }] = group;
     try {
       if (scope === "TEACHING") {
-        await getTeacherGallery(db, userId, now, awards => publishAchievementAwards(userId, awards));
+        await getTeacherGallery(db, userId, now);
       } else {
         const learningLanguage = scope === "LEARN_JAPANESE" ? "JAPANESE" : "ENGLISH";
         const owner = { userId, learningLanguage } as const;
@@ -46,7 +45,7 @@ async function drain(db: PrismaClient, now: Date) {
         if (existing.size < calendarAchievementIds.length) {
           const calendar = await readLearnerCalendar(db, owner, now);
           const ids = achievementCollection(calendar).filter(card => card.qualified && !existing.has(card.id)).map(card => card.id);
-          publishAchievementAwards(userId, await saveAchievements(db, userId, scope, ids));
+          await grantAndPublishAchievements(db, userId, scope, ids);
         }
       }
       await db.$transaction(group.map(({ userId, scope, source, leaseUntil }) =>

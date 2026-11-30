@@ -5,35 +5,23 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { useLocale, useTranslations } from "next-intl";
 import { InterfaceIcon } from "@/components/ui/interface-icon";
-import { noticeFromStudyAward, type AchievementNotice, type StudyAward } from "@/lib/achievements/study-award-public";
+import { achievementNoticeSchema, noticeFromStudyAward, type AchievementNotice, type StudyAward } from "@/lib/achievements/study-award-public";
 import { subscribeRealtime } from "@/lib/realtime-client";
 import { appPathForLocale } from "@/lib/i18n-app-path";
 
-const receiptKey = "studio-seen-study-awards";
 const maxReceipts = 64;
+const maxPending = 64;
+const pendingAwardsSchema = achievementNoticeSchema.array().max(maxPending);
 const awardKey = ({ scope, id, awardedAt }: AchievementNotice) => `${scope}:${id}:${awardedAt}`;
 
-function claimAwards(seen: Set<string>, batch: readonly AchievementNotice[], userId: string) {
-  const storageKey = receiptKey + ":" + userId;
+function readStorage(key: string): unknown {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-    if (Array.isArray(stored)) {
-      for (const key of stored.slice(-maxReceipts)) if (typeof key === "string") seen.add(key);
-    }
-  } catch { /* A blocked store still allows in-memory deduplication. */ }
-  const fresh = batch.filter(award => {
-    const key = awardKey(award);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const recent = [...seen].slice(-maxReceipts);
-  seen.clear();
-  for (const key of recent) seen.add(key);
-  if (fresh.length) {
-    try { localStorage.setItem(storageKey, JSON.stringify(recent)); } catch { /* In-memory fallback. */ }
-  }
-  return fresh;
+    return JSON.parse(localStorage.getItem(key) ?? "[]");
+  } catch { return []; }
+}
+
+function writeStorage(key: string, items: readonly unknown[]) {
+  try { localStorage.setItem(key, JSON.stringify(items)); } catch { /* Keep using the in-memory queue. */ }
 }
 
 type AnnounceStudyAwards = (awards?: readonly StudyAward[]) => void;
@@ -43,51 +31,82 @@ export const useStudyAwardAnnouncement = () => useContext(StudyAwardAnnouncement
 export function StudyAchievementPopups({ children, userId, scope }: {
   children: ReactNode; userId: string; scope: AchievementNotice["scope"];
 }) {
-  const [pending, setPending] = useState<AchievementNotice[][]>([]);
-  const seen = useRef(new Set<string>());
-  const show = useCallback((batch: readonly AchievementNotice[]) => {
-    const inScope = batch.filter(award => award.scope === scope);
-    if (!inScope.length) return;
-    const fresh = claimAwards(seen.current, inScope, userId);
-    if (fresh.length) {
-      setPending(previous => previous.length < 3
-        ? [...previous, fresh]
-        : [previous[0], previous[1], [...previous[2], ...fresh]]);
+  const queue = useRef<AchievementNotice[]>([]);
+  const seen = useRef<string[]>([]);
+  const [current, setCurrent] = useState<AchievementNotice>();
+  const receiptKey = `studio-seen-study-awards:${userId}`;
+  const queueKey = `studio-pending-study-awards:${userId}:${scope}`;
+  const reconcile = useCallback((batch: readonly AchievementNotice[] = [], dismissed?: string) => {
+    const savedReceipts = readStorage(receiptKey);
+    const completed = new Set(seen.current);
+    if (Array.isArray(savedReceipts)) {
+      for (const key of savedReceipts.slice(-maxReceipts)) if (typeof key === "string") completed.add(key);
     }
-  }, [scope, userId]);
-  const announce = useCallback<AnnounceStudyAwards>(batch => { if (batch) show(batch.map(noticeFromStudyAward)); }, [show]);
-  useEffect(() => subscribeRealtime({
-    onAchievements: show,
-    onChatUpdate: () => {}, onNotificationsUpdate: () => {}, onConnected: () => {},
-  }), [show]);
-  const dismiss = useCallback(() => setPending(previous => previous.slice(1)), []);
+    if (dismissed) completed.add(dismissed);
+    seen.current = [...completed].slice(-maxReceipts);
+    if (dismissed) writeStorage(receiptKey, seen.current);
+
+    // Keep waiting awards across a PWA reload and record receipts after each popup finishes.
+    const savedQueue = pendingAwardsSchema.safeParse(readStorage(queueKey));
+    const next: AchievementNotice[] = [];
+    for (const award of [...queue.current, ...(savedQueue.data ?? []), ...batch]) {
+      const key = awardKey(award);
+      if (award.scope !== scope || completed.has(key)) continue;
+      completed.add(key);
+      next.push(award);
+      if (next.length === maxPending) break;
+    }
+    if (next.length === queue.current.length && next.every((award, index) => award === queue.current[index])) return;
+    queue.current = next;
+    writeStorage(queueKey, next);
+    setCurrent(next[0]);
+  }, [queueKey, receiptKey, scope]);
+  const announce = useCallback<AnnounceStudyAwards>(batch => {
+    if (batch?.length) reconcile(batch.map(noticeFromStudyAward));
+  }, [reconcile]);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => { if (active) reconcile(); });
+    function resume() { if (!document.hidden) reconcile(); }
+    document.addEventListener("visibilitychange", resume);
+    const unsubscribe = subscribeRealtime({
+      onAchievements: reconcile,
+      onChatUpdate: () => {}, onNotificationsUpdate: () => {}, onConnected: () => {},
+    });
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", resume);
+      unsubscribe();
+    };
+  }, [reconcile]);
+  const dismiss = useCallback((key: string) => {
+    if (queue.current[0] && awardKey(queue.current[0]) === key) reconcile([], key);
+  }, [reconcile]);
   const t = useTranslations("study");
   const locale = useLocale();
-  const current = pending[0];
-  const first = current?.[0];
-  const title = first ? (current.length === 1 ? first.title[locale === "ja" ? 1 : 0] : t("viewAwardCollection")) : "";
-  const label = current ? t("achievementUnlocked", { count: current.length }) : "";
+  const title = current?.title[locale === "ja" ? 1 : 0];
+  const label = current ? t("achievementUnlocked") : "";
 
   return <>
     <StudyAwardAnnouncement value={announce}>{children}</StudyAwardAnnouncement>
     <span role="status" aria-live="polite" className="sr-only">{title ? `${label} ${title}` : ""}</span>
-    {first && current && title && createPortal(
-      <AchievementPopup key={awardKey(first)} award={first} multiple={current.length > 1}
+    {current && title && createPortal(
+      <AchievementPopup key={awardKey(current)} award={current}
         title={title} label={label} dismiss={dismiss} closeLabel={t("dismissAchievement")} />,
       document.body,
     )}
   </>;
 }
 
-function AchievementPopup({ award, multiple, title, label, dismiss, closeLabel }: {
-  award: AchievementNotice; multiple: boolean; title: string; label: string; dismiss: () => void; closeLabel: string;
+function AchievementPopup({ award, title, label, dismiss, closeLabel }: {
+  award: AchievementNotice; title: string; label: string; dismiss: (key: string) => void; closeLabel: string;
 }) {
   const locale = useLocale();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const remaining = useRef(5_000);
-  const query = new URLSearchParams({ view: "collected" });
-  if (!multiple) query.set("piece", award.id);
+  const key = awardKey(award);
+  const query = new URLSearchParams({ view: "collected", piece: award.id });
 
   useEffect(() => {
     if (hovered || focused) return;
@@ -103,7 +122,7 @@ function AchievementPopup({ award, multiple, title, label, dismiss, closeLabel }
       if (document.hidden) pause();
       else if (timer === undefined) {
         started = performance.now();
-        timer = setTimeout(dismiss, remaining.current);
+        timer = setTimeout(() => dismiss(key), remaining.current);
       }
     }
     document.addEventListener("visibilitychange", sync);
@@ -112,7 +131,7 @@ function AchievementPopup({ award, multiple, title, label, dismiss, closeLabel }
       pause();
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [dismiss, hovered, focused]);
+  }, [dismiss, focused, hovered, key]);
 
   return <div
     data-study-achievement-popup=""
@@ -131,7 +150,7 @@ function AchievementPopup({ award, multiple, title, label, dismiss, closeLabel }
         <span className="block text-sm font-bold leading-snug">{title}</span>
       </span>
     </a>
-    <button type="button" aria-label={closeLabel} onClick={dismiss}
+    <button type="button" aria-label={closeLabel} onClick={() => dismiss(key)}
       className="me-1 grid size-11 shrink-0 cursor-pointer place-items-center rounded-md text-muted hover:bg-[var(--app-hover)] hover:text-foreground">
       <InterfaceIcon name="close" />
     </button>

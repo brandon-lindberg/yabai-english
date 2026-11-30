@@ -11,6 +11,8 @@ import { JapaneseStudyUnavailable } from "@/components/study/japanese-study-unav
 import { studyQuestion, kanjiQuestion, studyQueue, studyResult } from "../../test/japanese-study-ui-fixture";
 import { studyRpgProgressFromTotalXp } from "@/lib/study/rpg-xp";
 import { StudyAchievementPopups, useStudyAwardAnnouncement } from "@/components/study/study-achievement-popups";
+import { noticeFromStudyAward, type StudyAward } from "@/lib/achievements/study-award-public";
+import { REALTIME_EVENTS } from "@/lib/realtime-events";
 
 vi.mock("@/i18n/navigation", () => ({ Link: ({ children, href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props}>{children}</a> }));
 const fetchMock = vi.fn();
@@ -120,32 +122,75 @@ test("announces a confirmed Japanese flashcard award without interrupting the ne
   expect(popup).not.toBeInTheDocument();
 });
 
-test("groups two awards, pauses dismissal on focus, and suppresses a replay", async () => {
+const simultaneousAwards = [
+  { id: "study-streak-0007", title: ["Seven in a Row", "7日連続"] },
+  { id: "mastery-0010", title: ["Master 10 Cards", "10枚マスター"] },
+].map<StudyAward>(({ id, title }) => ({ id, title: [title[0], title[1]], awardedAt: "2026-11-30T12:01:00.000Z", language: "JAPANESE" }));
+
+test("shows simultaneous streak and mastery awards one at a time, pausing on focus and deduplicating replays", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  const batch = [
-    { id: "cards-0025", title: ["Pocket Scholar", "ポケットの学者"] },
-    { id: "rank-0005", title: ["The Apprentice", "見習い"] },
-  ].map(({ id, title }) => ({
-    id, title: [title[0], title[1]] as [string, string], awardedAt: "2026-11-21T12:01:00.000Z", language: "ENGLISH" as const,
-  }));
   function ConfirmAnswer() {
     const announce = useStudyAwardAnnouncement();
-    return <button onClick={() => announce(batch)}>Confirm answer</button>;
+    return <button onClick={() => announce(simultaneousAwards)}>Confirm answer</button>;
   }
   try {
-    render(<NextIntlClientProvider locale="en" messages={en}><StudyAchievementPopups userId="grouped-award-test" scope="LEARN_ENGLISH"><ConfirmAnswer /></StudyAchievementPopups></NextIntlClientProvider>);
+    render(<NextIntlClientProvider locale="en" messages={en}><StudyAchievementPopups userId="queued-award-test" scope="LEARN_JAPANESE"><ConfirmAnswer /></StudyAchievementPopups></NextIntlClientProvider>);
     const confirm = screen.getByRole("button", { name: "Confirm answer" });
     fireEvent.click(confirm);
-    const popup = screen.getByRole("link", { name: /2 achievements unlocked/ });
-    expect(popup).toHaveAttribute("href", "/en/dashboard/art-gallery?view=collected");
+    const popup = screen.getByRole("link", { name: /Seven in a Row/ });
+    expect(popup).toHaveAttribute("href", "/en/dashboard/art-gallery?view=collected&piece=study-streak-0007");
+    expect(screen.queryByRole("link", { name: /Master 10 Cards/ })).toBeNull();
     act(() => popup.focus());
     act(() => vi.advanceTimersByTime(6000));
     expect(popup).toBeVisible();
+    fireEvent.click(confirm);
     act(() => confirm.focus());
     act(() => vi.advanceTimersByTime(5000));
     expect(popup).not.toBeInTheDocument();
+    const next = screen.getByRole("link", { name: /Master 10 Cards/ });
+    expect(next).toHaveAttribute("href", "/en/dashboard/art-gallery?view=collected&piece=mastery-0010");
+    fireEvent.click(screen.getByRole("button", { name: en.study.dismissAchievement }));
     fireEvent.click(confirm);
-    expect(screen.queryByRole("link", { name: /2 achievements unlocked/ })).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("keeps the waiting award when the PWA is backgrounded and reloaded, and ignores its realtime replay", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  let source: EventTarget;
+  class FakeEventSource extends EventTarget {
+    close() {}
+  }
+  vi.stubGlobal("EventSource", function () {
+    const next = new FakeEventSource();
+    source = next;
+    return next;
+  });
+  const renderPopups = () => render(<NextIntlClientProvider locale="en" messages={en}>
+    <StudyAchievementPopups userId="reopened-award-test" scope="LEARN_JAPANESE">Practice</StudyAchievementPopups>
+  </NextIntlClientProvider>);
+  const replay = () => act(() => source.dispatchEvent(new MessageEvent(REALTIME_EVENTS.ACHIEVEMENTS, {
+    data: JSON.stringify(simultaneousAwards.map(noticeFromStudyAward)),
+  })));
+  try {
+    const firstSession = renderPopups();
+    replay();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.getByRole("link", { name: /Seven in a Row/ })).toBeVisible();
+    hidden.mockReturnValue(false);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    fireEvent.click(screen.getByRole("button", { name: en.study.dismissAchievement }));
+    firstSession.unmount();
+    await act(async () => { renderPopups(); });
+    expect(screen.getByRole("link", { name: /Master 10 Cards/ })).toBeVisible();
+    replay();
+    expect(screen.queryByRole("link", { name: /Seven in a Row/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en.study.dismissAchievement }));
+    expect(screen.queryByRole("link")).toBeNull();
   } finally {
     cleanup();
     vi.useRealTimers();

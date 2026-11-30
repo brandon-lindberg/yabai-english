@@ -1784,8 +1784,7 @@
     "notation": "A dot separates the kanji reading from okurigana. A hyphen marks a prefix or suffix. Name readings are listed separately."
   },
   "study": {
-    "achievementUnlocked": "{count, plural, one {Achievement unlocked} other {# achievements unlocked}}",
-    "viewAwardCollection": "View Art Gallery",
+    "achievementUnlocked": "Achievement unlocked",
     "dismissAchievement": "Dismiss achievement notification",
     "preparingCards": "Preparing your cards…",
     "title": "Flashcards",

@@ -1,5 +1,6 @@
 import "server-only";
-import type { AchievementScope, Prisma } from "@/generated/prisma/client";
+import type { AchievementScope, Prisma, PrismaClient } from "@/generated/prisma/client";
+import { publishAchievementAwards } from "@/lib/realtime-bus";
 import { learnerBadges } from "./gallery";
 import { teachingMilestones } from "./teaching-catalogue";
 import type { AchievementNotice } from "./study-award-public";
@@ -29,4 +30,9 @@ export async function saveAchievements(db: Prisma.TransactionClient, userId: str
     const row = byId.get(id);
     return row ? awardNotice(scope, row) : [];
   });
+}
+
+/** Grant outside an existing transaction so only committed awards are published. */
+export async function grantAndPublishAchievements(db: PrismaClient, userId: string, scope: AchievementScope, ids: string[]) {
+  publishAchievementAwards(userId, await saveAchievements(db, userId, scope, ids));
 }

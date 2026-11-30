@@ -4,7 +4,7 @@ import { attemptedQuickReviewState } from "@/lib/study/quick-review-selection";
 import { studyRpgProgressFromTotalXp } from "@/lib/study/rpg-xp";
 import { achievementCollection, studyCardAwardLimit } from "./gallery";
 import { readLearnerCalendar } from "./learner-calendar";
-import { saveAchievements } from "./award-store";
+import { grantAndPublishAchievements } from "./award-store";
 import { achievementScope } from "./rarity";
 import { reconcileMasteredCards } from "./study-mastery";
 
@@ -35,7 +35,7 @@ export async function getLearnerGallery(db: PrismaClient, userId: string, learni
   const missing = collection.filter(card => card.qualified && !awarded.has(card.id));
   if (missing.length) {
     // Unique per account, subject and badge, including simultaneous first visits.
-    await saveAchievements(db, userId, achievementScope(false, learningLanguage), missing.map(card => card.id));
+    await grantAndPublishAchievements(db, userId, achievementScope(false, learningLanguage), missing.map(card => card.id));
     for (const row of await readAwards()) awarded.set(row.achievementId, row.awardedAt);
   }
   return collection.flatMap(card => {

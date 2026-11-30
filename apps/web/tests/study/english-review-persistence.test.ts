@@ -5,6 +5,8 @@ import { POST } from "@/app/api/study/review/route";
 import { POST as submitAssessment } from "@/app/api/study/assessment/submit/route";
 import { studyRpgProgressFromTotalXp } from "@/lib/study/rpg-xp";
 import { getLearnerGallery } from "@/lib/achievements/learner-gallery";
+import { subscribeToUserRealtime, type RealtimeEvent } from "@/lib/realtime-bus";
+import { REALTIME_EVENTS } from "@/lib/realtime-events";
 
 const mocks = vi.hoisted(() => ({ db: null as unknown as PrismaClient, notify: vi.fn(), role: "STUDENT" }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return mocks.db; } }));
@@ -36,7 +38,11 @@ test.runIf(process.env.MIRROR_TEST_DATABASE_URL)("opening the gallery reconciles
     ] });
     await db.userStudyLevelProgress.create({ data: { userId: "learner", levelId: "level", xp: 1516 } });
     const read = () => getLearnerGallery(db, "learner", "ENGLISH");
-    const visits = await Promise.all(Array.from({ length: 5 }, read));
+    const events: RealtimeEvent[] = [];
+    const unsubscribe = subscribeToUserRealtime("learner", event => events.push(event));
+    const visits = await Promise.all(Array.from({ length: 5 }, read)).finally(unsubscribe);
+    expect(events).toEqual([{ event: REALTIME_EVENTS.ACHIEVEMENTS, payload: ["cards-0001", "mastery-0001", "rank-0005"].map(id =>
+      expect.objectContaining({ id, scope: "LEARN_ENGLISH" })) }]);
     for (const cards of visits) {
       expect(cards.filter(card => card.awardedAt).map(card => card.id)).toEqual(["cards-0001", "mastery-0001", "rank-0005"]);
       expect(cards.find(card => card.id === "cards-0025")?.progress?.value).toBe(2);
