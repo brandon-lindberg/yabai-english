@@ -246,7 +246,13 @@ test("art gallery shows three recent achievements beside Study rank on phones", 
   await page.setViewportSize({ width: 320, height: 844 });
   await signInMirrorUser(page, learner.email, "ENGLISH");
   await expect(page).toHaveURL(/\/en\/dashboard$/);
-  const ids: string[] = fixtureCommand("release-dashboard-achievements", { learnerId: learner.id });
+  const collected: { achievementId: string; awardedAt: string }[] = fixtureCommand("release-dashboard-achievements", { learnerId: learner.id });
+  const ids = collected.map(award => award.achievementId);
+  // This checks dashboard thumbnail requests for a returning learner who has seen these popups.
+  await page.evaluate(({ userId, collected }) => {
+    localStorage.setItem("studio-seen-study-awards:" + userId, JSON.stringify(collected.map(
+      award => "LEARN_ENGLISH:" + award.achievementId + ":" + award.awardedAt)));
+  }, { userId: learner.id, collected });
   const requestedArt = new Set<string>();
   page.on("request", request => {
     const { pathname } = new URL(request.url());

@@ -462,6 +462,37 @@ test("study progress persists independently through deliberate subject and inter
   } finally { fixtureCommand("release-study-hide"); }
 });
 
+test("Japanese study on a phone shows the tenth study day after the card award when realtime is unavailable", async ({ page }) => {
+  const learner = releaseStudent("insufficient-japanese");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInMirrorUser(page, learner.email, "JAPANESE");
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+  await page.route("**/api/realtime/stream", route => route.abort());
+  fixtureCommand("release-study-before-tenth-day", { learnerId: learner.id });
+  fixtureCommand("release-study-publish");
+  try {
+    const queue = await captureStudyQueue(page, "/api/japanese-study/queue", "POST");
+    await page.goto("/en/learn/study/N5/practice");
+    const { question } = (await queue() as JapaneseStudyQueue).cards[0];
+    const noticeResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/achievements/notices" && new URL(response.url()).searchParams.has("studyDay"));
+    await page.getByRole("button", { name: question.choices[0].text, exact: true }).click();
+    const popup = page.locator("[data-study-achievement-popup]");
+    await expect(popup.getByRole("link", { name: /First Spark/ })).toBeInViewport();
+    await popup.getByRole("button", { name: en.study.dismissAchievement }).click();
+    const recovered = await noticeResponse;
+    expect(recovered.status()).toBe(200);
+    expect((await recovered.json()).awards).toContainEqual(expect.objectContaining({ id: "study-days-0010" }));
+    await expect(popup.getByRole("link", { name: /Showing Up/ })).toBeInViewport();
+    await expect(popup.getByRole("link")).toHaveAttribute("href", /piece=study-days-0010/);
+    await popup.getByRole("button", { name: en.study.dismissAchievement }).click();
+    const replay = page.waitForResponse(response => new URL(response.url()).pathname === "/api/achievements/notices");
+    await page.reload();
+    expect((await (await replay).json()).awards).toEqual([]);
+    await expect(popup).toHaveCount(0);
+  } finally { fixtureCommand("release-study-hide"); }
+});
+
 test("the first mastered Japanese flashcard opens a live achievement popup on a phone", async ({ page }) => {
   const learner = releaseStudent("timeout-japanese");
   await page.setViewportSize({ width: 390, height: 490 });

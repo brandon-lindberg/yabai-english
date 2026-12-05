@@ -15,7 +15,7 @@ import { Outcome } from "@/components/ui/outcome";
 import { QUEUE_STREAM_TYPE, readPreparedQueue, type QueuePreparationProgress } from "@/lib/study/queue-preparation";
 import { Status } from "@/components/ui/status";
 import { useStudyAwardAnnouncement } from "./study-achievement-popups";
-import { studyAwardsSchema } from "@/lib/achievements/study-award-public";
+import { studyAwardsSchema, studyCalendarQueuedHeader } from "@/lib/achievements/study-award-public";
 
 export type StudyQueueFocus = "mixed" | "weak" | "mastered";
 
@@ -161,10 +161,8 @@ function EnglishPractice({
         rpg?: StudyRpgSnapshot;
         awards?: unknown;
       };
-      if (data.awards) {
-        const awards = studyAwardsSchema.safeParse(data.awards);
-        if (awards.success) announce(awards.data);
-      }
+      const awards = data.awards ? studyAwardsSchema.safeParse(data.awards).data : undefined;
+      announce(awards, res.headers.has(studyCalendarQueuedHeader));
       await advanceAfterResult(data);
     } catch {
       setError("Network error");

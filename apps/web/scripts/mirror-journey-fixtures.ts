@@ -177,6 +177,18 @@ try {
       });
       throw new Error(`The finished lesson was not recorded for ${clock.today}. Lesson end: ${endedAt.toISOString()}. Pending work: ${JSON.stringify(queued)}`);
     }
+    if (operation === "release-study-before-tenth-day") {
+      const [clock] = await prisma.$queryRaw<{ today: string; zone: string }[]>`
+        SELECT (now() AT TIME ZONE zone)::date::text AS today, zone
+        FROM study_calendar_timezone(${learnerId}, ${learner.learningLanguage}::"LearningLanguage") AS zone
+      `;
+      const today = Date.parse(clock.today);
+      await prisma.learningAchievementStudyDay.createMany({ data: Array.from({ length: 10 }, (_, i) => ({
+        userId: learnerId, learningLanguage: learner.learningLanguage, timezone: clock.zone,
+        day: new Date(today - i * 2 * 86_400_000), cardIds: i === 0 ? ["a", "b", "c", "d"] : ["a", "b", "c", "d", "e"],
+      })) });
+      console.log(JSON.stringify({ today: clock.today })); return;
+    }
     if (operation === "release-study-before-first-mastery") {
       if (learner.learningLanguage !== "JAPANESE") throw new Error("Japanese study fixture required");
       const cards = await prisma.studyCard.findMany({
@@ -198,7 +210,11 @@ try {
         })),
         skipDuplicates: true,
       });
-      console.log(JSON.stringify(ids)); return;
+      const awards = await prisma.learningAchievementAward.findMany({
+        where: { userId: learnerId, learningLanguage: learner.learningLanguage, achievementId: { in: ids } },
+        select: { achievementId: true, awardedAt: true }, orderBy: { awardedAt: "desc" },
+      });
+      console.log(JSON.stringify(awards)); return;
     }
     if (operation === "release-admin-moderation") {
       const teacher = fixtures.users.find((user) => user.id.endsWith(learner.learningLanguage === "JAPANESE" ? "-japanese-teacher" : "-english-teacher"))!;

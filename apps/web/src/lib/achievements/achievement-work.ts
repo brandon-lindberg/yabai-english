@@ -5,6 +5,8 @@ import { getTeacherGallery } from "./teacher-gallery";
 import { readLearnerCalendar } from "./learner-calendar";
 import { awardNotice, grantAndPublishAchievements } from "./award-store";
 
+import { achievementNoticeLimit } from "./study-award-public";
+
 type Work = { userId: string; scope: AchievementScope; source: string; leaseUntil: Date };
 const batchSize = 12;
 const replayLimit = 20;
@@ -77,15 +79,24 @@ export function drainAchievementWork(db: PrismaClient, now = new Date(), urgent 
   return running;
 }
 
-export async function readRecentAwardNotices(db: PrismaClient, userId: string, scope: AchievementScope, now = new Date()) {
+async function readAwardNotices(db: PrismaClient, userId: string, scope: AchievementScope,
+  where: { awardedAt?: { gt: Date; lte: Date }; achievementId?: { notIn: string[] } }, recent = false) {
   const filters = {
     select: { achievementId: true, awardedAt: true },
-    orderBy: [{ awardedAt: "desc" as const }, { achievementId: "asc" as const }],
-    take: replayLimit,
+    orderBy: [{ awardedAt: recent ? "desc" as const : "asc" as const }, { achievementId: "asc" as const }],
+    take: recent ? replayLimit : achievementNoticeLimit,
   };
-  const awardedAt = { gt: new Date(now.getTime() - replayWindowMs), lte: now };
   const rows = scope === "TEACHING"
-    ? await db.teachingAchievementAward.findMany({ ...filters, where: { userId, awardedAt } })
-    : await db.learningAchievementAward.findMany({ ...filters, where: { userId, awardedAt, learningLanguage: scope === "LEARN_JAPANESE" ? "JAPANESE" : "ENGLISH" } });
-  return rows.reverse().flatMap(row => awardNotice(scope, row));
+    ? await db.teachingAchievementAward.findMany({ ...filters, where: { ...where, userId } })
+    : await db.learningAchievementAward.findMany({ ...filters, where: { ...where, userId,
+      learningLanguage: scope === "LEARN_JAPANESE" ? "JAPANESE" : "ENGLISH" } });
+  return (recent ? rows.reverse() : rows).flatMap(row => awardNotice(scope, row));
+}
+
+export function readRecentAwardNotices(db: PrismaClient, userId: string, scope: AchievementScope, now = new Date()) {
+  return readAwardNotices(db, userId, scope, { awardedAt: { gt: new Date(now.getTime() - replayWindowMs), lte: now } }, true);
+}
+
+export function readUndeliveredAwardNotices(db: PrismaClient, userId: string, scope: AchievementScope, knownIds: string[]) {
+  return readAwardNotices(db, userId, scope, { achievementId: { notIn: knownIds } });
 }

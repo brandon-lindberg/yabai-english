@@ -22,7 +22,13 @@ const show = (locale = "en", focus: "mixed" | "weak" | "mastered" = "mixed") => 
     <StudyAchievementPopups userId="japanese-review-test" scope="LEARN_JAPANESE"><JapaneseStudySession levelCode="N5" initialRpg={studyRpgProgressFromTotalXp(0)} queueFocus={focus} kind="mixed" /></StudyAchievementPopups>
   </NextIntlClientProvider>,
 );
-beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal("fetch", fetchMock); });
+const fetchNotices = vi.fn();
+beforeEach(() => {
+  fetchMock.mockReset();
+  fetchNotices.mockReset().mockResolvedValue(reply({ userId: "japanese-review-test", awards: [] }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url.startsWith("/api/achievements/notices") ? fetchNotices(url, init) : fetchMock(url, init));
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test.each(["en", "ja"])("shows understandable usage labels and preserves the source note language (%s)", async locale => {
@@ -156,6 +162,64 @@ test("shows simultaneous streak and mastery awards one at a time, pausing on foc
     cleanup();
     vi.useRealTimers();
   }
+});
+
+test("recovers a Japanese study-day award without a live event, including after a long PWA suspension", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const userId = "missed-study-day";
+  const awards = [{ id: "study-days-0010", scope: "LEARN_JAPANESE", awardedAt: "2026-11-01T09:00:00.000Z",
+    title: ["Showing Up", "今日も来た！"], hidden: false }, noticeFromStudyAward(simultaneousAwards[1])];
+  fetchNotices.mockReset().mockResolvedValueOnce(reply({ userId, awards: [] }))
+    .mockImplementation(async () => reply({ userId, awards }));
+  try {
+    await act(async () => { render(<NextIntlClientProvider locale="en" messages={en}>
+      <StudyAchievementPopups userId={userId} scope="LEARN_JAPANESE">Practice</StudyAchievementPopups>
+    </NextIntlClientProvider>); });
+    expect(fetchNotices).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(true);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_600_000); });
+    expect(fetchNotices).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchNotices).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("link", { name: /Showing Up/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: en.study.dismissAchievement }));
+    expect(screen.getByRole("link", { name: /Master 10 Cards/ })).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(fetchNotices).toHaveBeenCalledTimes(3);
+    expect(new URL(fetchNotices.mock.lastCall![0], "https://app.test").searchParams.getAll("seen")).toEqual(
+      ["study-days-0010", "mastery-0010"]);
+  } finally { cleanup(); vi.useRealTimers(); }
+});
+
+test("a visible PWA retries a failed recovery and ignores a response for a different signed-in account", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const userId = "returning-teacher";
+  const awards = [{ id: "teach-hidden-notes", scope: "TEACHING", awardedAt: "2026-11-01T09:00:00.000Z",
+    title: ["To Be Continued…", "つづきは次回"], hidden: true }];
+  fetchNotices.mockReset().mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(reply({ userId: "other-account", awards }))
+    .mockResolvedValueOnce(reply({ userId, awards }));
+  try {
+    await act(async () => { render(<NextIntlClientProvider locale="en" messages={en}>
+      <StudyAchievementPopups userId={userId} scope="TEACHING">Teaching</StudyAchievementPopups>
+    </NextIntlClientProvider>); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByRole("link")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    const popup = screen.getByRole("link", { name: /To Be Continued/ });
+    expect(popup).toBeVisible();
+    expect(popup.querySelector("img")).toHaveAttribute("src", "/api/achievement-art/teach-hidden-notes");
+    cleanup();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(fetchNotices).toHaveBeenCalledTimes(3);
+  } finally { cleanup(); vi.useRealTimers(); }
 });
 
 test("keeps the waiting award when the PWA is backgrounded and reloaded, and ignores its realtime replay", async () => {

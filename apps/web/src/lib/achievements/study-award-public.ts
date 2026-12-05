@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// Each collection fits in one delivery batch. Bound both stored queues and wire payloads.
+export const achievementNoticeLimit = 64;
+export const studyCalendarQueuedHeader = "X-Study-Calendar-Queued";
+
 export const studyAwardsSchema = z.array(z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   language: z.enum(["ENGLISH", "JAPANESE"]),

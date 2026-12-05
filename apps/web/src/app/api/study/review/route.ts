@@ -1,4 +1,4 @@
-import { noticeFromStudyAward } from "@/lib/achievements/study-award-public";
+import { noticeFromStudyAward, studyCalendarQueuedHeader } from "@/lib/achievements/study-award-public";
 import { learningResponse } from "@/lib/learning-runtime";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
@@ -134,7 +134,7 @@ async function handlePOST(req: Request) {
     accuracyPercent: studyAccuracyPercent(correctCount, wrongCount),
     averageAnswerMs,
     ...(awards.length ? { awards } : {}),
-  });
+  }, { headers: checkCalendar ? { [studyCalendarQueuedHeader]: "1" } : undefined });
 }
 
 export function POST(req: Request) {

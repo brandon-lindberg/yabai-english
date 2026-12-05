@@ -202,7 +202,7 @@ export async function createJapaneseStudyQueue(db: PrismaClient, userId: string,
 }
 
 /** Grade and save once; identical retries return the original complete result. */
-export async function submitJapaneseStudyReview(db: PrismaClient, userId: string, raw: unknown) {
+export async function submitJapaneseStudyReview(db: PrismaClient, userId: string, raw: unknown, onStudyDayQueued?: () => void) {
   const parsed = reviewSchema.safeParse(raw);
   if (!parsed.success) return fail(400, "INVALID_REVIEW");
   const { promptId, choiceId, answerTimeMs, dailyDayKey } = parsed.data;
@@ -256,7 +256,10 @@ export async function submitJapaneseStudyReview(db: PrismaClient, userId: string
     return { result, awards, checkCalendar };
   }, { timeout: 30_000 });
   if (savedReview.awards) publishAchievementAwards(userId, savedReview.awards.map(noticeFromStudyAward));
-  if (savedReview.checkCalendar) publishAchievementWork(userId);
+  if (savedReview.checkCalendar) {
+    publishAchievementWork(userId);
+    onStudyDayQueued?.();
+  }
   return savedReview.result;
 }
 

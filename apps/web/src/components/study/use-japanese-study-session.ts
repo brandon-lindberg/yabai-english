@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { japaneseStudyQueueSchema, japaneseStudyResultSchema, japaneseQuickReviewQueueSchema, type JapaneseStudyQueue, type JapaneseQuickReviewQueue, type JapaneseStudyResult } from "@/lib/study/japanese-public";
 import { studyRpgProgressFromTotalXp, type StudyRpgSnapshot } from "@/lib/study/rpg-xp";
 import type { StudyQueueFocus } from "./study-practice-session";
+import { studyCalendarQueuedHeader } from "@/lib/achievements/study-award-public";
 import { useStudyAwardAnnouncement } from "./study-achievement-popups";
 
 export type JapaneseStudySessionProps = {
@@ -91,7 +92,7 @@ export function useJapaneseStudySession({ levelCode, initialRpg, queueFocus = "m
       if (data.promptId !== JSON.parse(body).promptId) throw new Error("Review identity mismatch");
       if (revision !== generation.current) return;
       pending.current = null; resultRef.current = data; setResult(data);
-      announce(data.awards);
+      announce(data.awards, response.headers.has(studyCalendarQueuedHeader));
       setUnlocked(data.unlocked);
       setRpg(studyRpgProgressFromTotalXp(data.totalStudyXp));
       setScore(previous => ({ xp: previous.xp + data.xpGained, correct: previous.correct + (data.correct ? 1 : 0), wrong: previous.wrong + (data.correct ? 0 : 1) }));

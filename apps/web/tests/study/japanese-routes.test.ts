@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { studyCalendarQueuedHeader } from "@/lib/achievements/study-award-public";
 import { JapaneseStudyFailure } from "@/lib/study/japanese-service";
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), headers: vi.fn(), db: {}, queue: vi.fn(), review: vi.fn(), overview: vi.fn(), quick: vi.fn() }));
@@ -27,10 +28,15 @@ beforeEach(() => {
 it("uses authenticated identity and leaves fresh role/subject checks to the service", async () => {
   await overview(new Request("http://localhost/api/japanese-study"));
   await queue(request({ levelCode: "N5" }));
-  await review(request({ promptId: "opaque-prompt", choiceId: "opaque-choice" }));
+  const response = await review(request({ promptId: "opaque-prompt", choiceId: "opaque-choice" }));
+  expect(response.headers.has(studyCalendarQueuedHeader)).toBe(false);
   expect(mocks.overview).toHaveBeenCalledWith(mocks.db, "signed-in-actor");
   expect(mocks.queue).toHaveBeenCalledWith(mocks.db, "signed-in-actor", { levelCode: "N5" });
-  expect(mocks.review).toHaveBeenCalledWith(mocks.db, "signed-in-actor", { promptId: "opaque-prompt", choiceId: "opaque-choice" });
+  expect(mocks.review).toHaveBeenCalledWith(mocks.db, "signed-in-actor", { promptId: "opaque-prompt", choiceId: "opaque-choice" }, expect.any(Function));
+  mocks.review.mockImplementationOnce(async (_db, _actor, _body, queued) => { queued(); return { correct: true }; });
+  const qualifying = await review(request({ promptId: "fifth-card", choiceId: "choice" }));
+  expect(qualifying.headers.get(studyCalendarQueuedHeader)).toBe("1");
+  expect(await qualifying.json()).toEqual({ correct: true });
 });
 
 it("accepts study writes from the current learning host when Next reports a localhost URL", async () => {

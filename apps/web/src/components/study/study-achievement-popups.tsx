@@ -5,12 +5,12 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { useLocale, useTranslations } from "next-intl";
 import { InterfaceIcon } from "@/components/ui/interface-icon";
-import { achievementNoticeSchema, noticeFromStudyAward, type AchievementNotice, type StudyAward } from "@/lib/achievements/study-award-public";
+import { achievementNoticeLimit, achievementNoticeSchema, noticeFromStudyAward, type AchievementNotice, type StudyAward } from "@/lib/achievements/study-award-public";
 import { subscribeRealtime } from "@/lib/realtime-client";
 import { appPathForLocale } from "@/lib/i18n-app-path";
 
-const maxReceipts = 64;
-const maxPending = 64;
+const maxPending = achievementNoticeLimit;
+const maxReceipts = maxPending * 3; // Receipts are shared by both study collections and teaching.
 const pendingAwardsSchema = achievementNoticeSchema.array().max(maxPending);
 const awardKey = ({ scope, id, awardedAt }: AchievementNotice) => `${scope}:${id}:${awardedAt}`;
 
@@ -24,13 +24,14 @@ function writeStorage(key: string, items: readonly unknown[]) {
   try { localStorage.setItem(key, JSON.stringify(items)); } catch { /* Keep using the in-memory queue. */ }
 }
 
-type AnnounceStudyAwards = (awards?: readonly StudyAward[]) => void;
+type AnnounceStudyAwards = (awards?: readonly StudyAward[], studyDayQueued?: boolean) => void;
 const StudyAwardAnnouncement = createContext<AnnounceStudyAwards>(() => {});
 export const useStudyAwardAnnouncement = () => useContext(StudyAwardAnnouncement);
 
 export function StudyAchievementPopups({ children, userId, scope }: {
   children: ReactNode; userId: string; scope: AchievementNotice["scope"];
 }) {
+  const recoverStudyDay = useRef<() => void>(() => {});
   const queue = useRef<AchievementNotice[]>([]);
   const seen = useRef<string[]>([]);
   const [current, setCurrent] = useState<AchievementNotice>();
@@ -61,24 +62,73 @@ export function StudyAchievementPopups({ children, userId, scope }: {
     writeStorage(queueKey, next);
     setCurrent(next[0]);
   }, [queueKey, receiptKey, scope]);
-  const announce = useCallback<AnnounceStudyAwards>(batch => {
+  const announce = useCallback<AnnounceStudyAwards>((batch, studyDayQueued) => {
     if (batch?.length) reconcile(batch.map(noticeFromStudyAward));
+    if (studyDayQueued) recoverStudyDay.current();
   }, [reconcile]);
   useEffect(() => {
     let active = true;
-    queueMicrotask(() => { if (active) reconcile(); });
-    function resume() { if (!document.hidden) reconcile(); }
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let checkStudyDay = false;
+
+    async function recover() {
+      if (!active || document.hidden || request) return;
+      clearTimeout(timer);
+      reconcile();
+      const known = new Set(queue.current.map(award => award.id));
+      for (const key of seen.current) {
+        const [collection, id] = key.split(":", 2);
+        if (collection === scope) known.add(id);
+      }
+      const params = new URLSearchParams();
+      for (const id of known) params.append("seen", id);
+      if (checkStudyDay) params.set("studyDay", "1");
+      checkStudyDay = false;
+      const controller = new AbortController();
+      request = controller;
+      const deadline = setTimeout(() => controller.abort(), 10_000);
+      try {
+        const response = await fetch(`/api/achievements/notices?${params}`, { cache: "no-store", signal: controller.signal });
+        if (response.ok) {
+          const data = await response.json();
+          if (active && data?.userId === userId) {
+            const awards = pendingAwardsSchema.safeParse(data.awards);
+            if (awards.success) reconcile(awards.data);
+          }
+        }
+      } catch { /* A suspended or offline PWA retries on return. */ }
+      finally {
+        clearTimeout(deadline);
+        request = undefined;
+        if (active && !document.hidden) {
+          // A silent SSE connection can look healthy. Check only while someone can see the popup.
+          timer = setTimeout(recover, checkStudyDay ? 0 : 60_000);
+        }
+      }
+    }
+    function resume() {
+      clearTimeout(timer);
+      if (!document.hidden) void recover();
+    }
+    recoverStudyDay.current = () => { checkStudyDay = true; void recover(); };
+    queueMicrotask(() => { if (active) { reconcile(); void recover(); } });
     document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
     const unsubscribe = subscribeRealtime({
       onAchievements: reconcile,
       onChatUpdate: () => {}, onNotificationsUpdate: () => {}, onConnected: () => {},
     });
     return () => {
       active = false;
+      clearTimeout(timer);
+      request?.abort();
+      recoverStudyDay.current = () => {};
       document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
       unsubscribe();
     };
-  }, [reconcile]);
+  }, [reconcile, scope, userId]);
   const dismiss = useCallback((key: string) => {
     if (queue.current[0] && awardKey(queue.current[0]) === key) reconcile([], key);
   }, [reconcile]);
